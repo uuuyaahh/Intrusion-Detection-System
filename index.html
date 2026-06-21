@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Jaringan WiFi — Monitoring Keamanan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.0/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+  :root{
+    --bg: #0B0F14;
+    --surface: #11161D;
+    --surface-2: #161D26;
+    --border: #232B35;
+    --text: #E7ECEF;
+    --text-muted: #8A95A1;
+    --signal: #4DD8C2;
+    --signal-dim: rgba(77,216,194,0.12);
+    --danger: #FF5C5C;
+    --danger-dim: rgba(255,92,92,0.14);
+    --amber: #F2B84B;
+    --radius: 12px;
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Inter',system-ui,sans-serif;
+    line-height:1.5;
+    padding:0 0 64px;
+  }
+  .mono{ font-family:'JetBrains Mono',monospace; }
+  .page{ max-width:980px; margin:0 auto; padding:32px 20px; }
+
+  header{ margin-bottom:24px; }
+  header .eyebrow{
+    font-family:'JetBrains Mono',monospace;
+    font-size:12px;
+    letter-spacing:0.08em;
+    color:var(--signal);
+    text-transform:uppercase;
+  }
+  header h1{ font-size:22px; font-weight:600; margin-top:6px; }
+  header p{ color:var(--text-muted); font-size:14px; margin-top:4px; }
+
+  .status-banner{
+    position:relative;
+    overflow:hidden;
+    border-radius:var(--radius);
+    border:1px solid var(--border);
+    background:var(--surface);
+    padding:28px 24px;
+    margin-bottom:20px;
+    text-align:center;
+  }
+  .status-banner::before{
+    content:"";
+    position:absolute; inset:-40% -10%;
+    background:radial-gradient(circle at center, var(--sweep-color,var(--signal-dim)) 0%, transparent 65%);
+    animation:sweep 3.5s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce){ .status-banner::before{ animation:none; } }
+  @keyframes sweep{
+    0%,100%{ opacity:0.5; transform:scale(0.9); }
+    50%{ opacity:1; transform:scale(1.05); }
+  }
+  .status-banner.attack{ --sweep-color: var(--danger-dim); border-color:rgba(255,92,92,0.4); }
+  .status-label{
+    position:relative;
+    font-size:13px;
+    font-family:'JetBrains Mono',monospace;
+    color:var(--text-muted);
+    letter-spacing:0.06em;
+    text-transform:uppercase;
+  }
+  .status-value{
+    position:relative;
+    font-size:34px;
+    font-weight:700;
+    margin-top:8px;
+    color:var(--signal);
+  }
+  .status-banner.attack .status-value{ color:var(--danger); }
+  .status-detail{
+    position:relative;
+    margin-top:10px;
+    font-size:13px;
+    color:var(--text-muted);
+    font-family:'JetBrains Mono',monospace;
+  }
+
+  .stats-grid{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:12px;
+    margin-bottom:20px;
+  }
+  @media (max-width:680px){ .stats-grid{ grid-template-columns:repeat(2,1fr); } }
+  .stat-card{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:16px;
+  }
+  .stat-card .label{ font-size:12px; color:var(--text-muted); }
+  .stat-card .value{
+    font-family:'JetBrains Mono',monospace;
+    font-size:22px;
+    font-weight:700;
+    margin-top:6px;
+  }
+
+  .charts-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:12px;
+    margin-bottom:20px;
+  }
+  @media (max-width:680px){ .charts-grid{ grid-template-columns:1fr; } }
+  .chart-card{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:16px;
+    height:240px;
+  }
+  .chart-card h3{ font-size:13px; font-weight:500; color:var(--text-muted); margin-bottom:10px; }
+
+  .log-section{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:16px;
+  }
+  .log-header{
+    display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;
+  }
+  .log-header h2{ font-size:15px; font-weight:600; }
+  #exportBtn{
+    background:var(--surface-2);
+    border:1px solid var(--border);
+    color:var(--text);
+    font-size:13px;
+    padding:7px 14px;
+    border-radius:8px;
+    cursor:pointer;
+  }
+  #exportBtn:hover{ border-color:var(--signal); color:var(--signal); }
+  #exportBtn:focus-visible{ outline:2px solid var(--signal); outline-offset:2px; }
+
+  table{ width:100%; border-collapse:collapse; font-size:13px; }
+  thead th{
+    text-align:left;
+    color:var(--text-muted);
+    font-weight:500;
+    font-size:11px;
+    text-transform:uppercase;
+    letter-spacing:0.04em;
+    padding:8px 10px;
+    border-bottom:1px solid var(--border);
+  }
+  tbody td{
+    padding:9px 10px;
+    border-bottom:1px solid var(--border);
+    font-family:'JetBrains Mono',monospace;
+  }
+  tbody tr.attack td:first-child{ box-shadow:inset 3px 0 0 var(--danger); }
+  .badge{
+    display:inline-block;
+    padding:2px 8px;
+    border-radius:6px;
+    font-size:11px;
+    font-family:'JetBrains Mono',monospace;
+  }
+  .badge.normal{ background:var(--signal-dim); color:var(--signal); }
+  .badge.attack{ background:var(--danger-dim); color:var(--danger); }
+
+  footer{
+    margin-top:24px;
+    text-align:center;
+    font-size:12px;
+    color:var(--text-muted);
+  }
+  .channels{ display:inline-flex; gap:6px; margin-left:6px; }
+  .channel-pip{
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px;
+    border:1px solid var(--border);
+    border-radius:6px;
+    padding:2px 6px;
+    color:var(--text-muted);
+  }
+  .empty-state{ color:var(--text-muted); font-size:13px; padding:20px 0; text-align:center; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="eyebrow">// network intrusion monitor</div>
+    <h1>Monitoring keamanan jaringan WiFi</h1>
+    <p>Deteksi serangan deauthentication berbasis ESP32 — data dikirim langsung dari perangkat</p>
+  </header>
+
+  <section class="status-banner" id="statusBanner">
+    <div class="status-label">Status jaringan</div>
+    <div class="status-value" id="statusValue">MEMUAT…</div>
+    <div class="status-detail" id="statusDetail">Menunggu data dari ESP32</div>
+  </section>
+
+  <section class="stats-grid">
+    <div class="stat-card">
+      <div class="label">Frame interval terakhir</div>
+      <div class="value" id="statLastInterval">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Total serangan terdeteksi</div>
+      <div class="value" id="statTotalAttacks">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Total frame dipantau</div>
+      <div class="value" id="statTotalFrames">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Uptime perangkat</div>
+      <div class="value" id="statUptime">—</div>
+    </div>
+  </section>
+
+  <section class="charts-grid">
+    <div class="chart-card">
+      <h3>Distribusi frame deauth per channel</h3>
+      <canvas id="channelChart"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>Riwayat frame per interval (50 terakhir)</h3>
+      <canvas id="historyChart"></canvas>
+    </div>
+  </section>
+
+  <section class="log-section">
+    <div class="log-header">
+      <h2>Log riwayat deteksi</h2>
+      <button id="exportBtn">Export CSV</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Waktu</th>
+          <th>Status</th>
+          <th>Frame</th>
+          <th>MAC attacker</th>
+          <th>Channel</th>
+        </tr>
+      </thead>
+      <tbody id="logBody">
+        <tr><td colspan="5" class="empty-state">Memuat data…</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    Channel yang dipantau:
+    <span class="channels">
+      <span class="channel-pip">1</span>
+      <span class="channel-pip">6</span>
+      <span class="channel-pip">11</span>
+    </span>
+    &nbsp;·&nbsp; Diperbarui otomatis tiap 5 detik
+  </footer>
+
+</div>
+
+<script>
+// ====== Isi dengan kredensial Supabase project kamu ======
+// anon key ini AMAN ditaruh di frontend -- proteksi datanya ada di RLS, bukan di sini.
+const SUPABASE_URL = "https://bnmanmlhppymazoyiqcc.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJubWFubWxocHB5bWF6b3lpcWNjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIwMzIwODksImV4cCI6MjA5NzYwODA4OX0.92q6ZsGsiZvej9An_WckdmAIV2Tj-MWDAqz1Q3Ory6s";
+// ===========================================================
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let latestLogs = [];
+let channelChart, historyChart;
+
+function formatUptime(seconds){
+  if(seconds == null) return "—";
+  const h = Math.floor(seconds/3600);
+  const m = Math.floor((seconds%3600)/60);
+  const s = Math.floor(seconds%60);
+  return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+}
+
+function initCharts(){
+  const ctxCh = document.getElementById('channelChart').getContext('2d');
+  channelChart = new Chart(ctxCh, {
+    type:'bar',
+    data:{ labels:['1','6','11'], datasets:[{ data:[0,0,0], backgroundColor:'#4DD8C2', borderRadius:4 }] },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        x:{ grid:{ display:false }, ticks:{ color:'#8A95A1' } },
+        y:{ grid:{ color:'#232B35' }, ticks:{ color:'#8A95A1' }, beginAtZero:true }
+      }
+    }
+  });
+
+  const ctxHist = document.getElementById('historyChart').getContext('2d');
+  historyChart = new Chart(ctxHist, {
+    type:'line',
+    data:{ labels:[], datasets:[{ data:[], borderColor:'#4DD8C2', backgroundColor:'rgba(77,216,194,0.12)', fill:true, tension:0.3, pointRadius:0 }] },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        x:{ grid:{ display:false }, ticks:{ color:'#8A95A1', maxTicksLimit:6 } },
+        y:{ grid:{ color:'#232B35' }, ticks:{ color:'#8A95A1' }, beginAtZero:true }
+      }
+    }
+  });
+}
+
+async function refreshStatus(){
+  const { data, error } = await sb
+    .from('detection_logs')
+    .select('*')
+    .order('created_at', { ascending:false })
+    .limit(1);
+
+  const banner = document.getElementById('statusBanner');
+  const valueEl = document.getElementById('statusValue');
+  const detailEl = document.getElementById('statusDetail');
+
+  if(error || !data || data.length === 0){
+    valueEl.textContent = "BELUM ADA DATA";
+    detailEl.textContent = "ESP32 belum pernah mengirim laporan";
+    return;
+  }
+
+  const last = data[0];
+  const isAttack = last.status === 'SERANGAN';
+  banner.classList.toggle('attack', isAttack);
+  valueEl.textContent = isAttack ? "SERANGAN TERDETEKSI" : "AMAN";
+  detailEl.textContent = isAttack
+    ? `MAC: ${last.attacker_mac || '-'} · Channel ${last.channel} · ${last.deauth_count} frame · ${last.esp_time || ''}`
+    : `Update terakhir: ${last.esp_time || '-'}`;
+}
+
+async function refreshStats(){
+  const { data, error } = await sb.from('stats_summary').select('*').single();
+  if(error || !data) return;
+  document.getElementById('statLastInterval').textContent = data.last_interval_count ?? '—';
+  document.getElementById('statTotalAttacks').textContent = data.total_attacks ?? '—';
+  document.getElementById('statTotalFrames').textContent = data.total_frames ?? '—';
+  document.getElementById('statUptime').textContent = formatUptime(data.latest_uptime);
+}
+
+async function refreshChannelChart(){
+  const { data, error } = await sb.from('channel_stats').select('*').order('channel');
+  if(error || !data) return;
+  const order = [1,6,11];
+  const values = order.map(ch => {
+    const row = data.find(d => d.channel === ch);
+    return row ? row.total_deauth : 0;
+  });
+  channelChart.data.datasets[0].data = values;
+  channelChart.update('none');
+}
+
+async function refreshHistoryAndLog(){
+  const { data, error } = await sb
+    .from('detection_logs')
+    .select('*')
+    .order('created_at', { ascending:false })
+    .limit(50);
+
+  if(error || !data) return;
+  latestLogs = [...data].reverse(); // urut kronologis untuk grafik
+
+  historyChart.data.labels = latestLogs.map(r => r.esp_time || '');
+  historyChart.data.datasets[0].data = latestLogs.map(r => r.deauth_count);
+  historyChart.update('none');
+
+  const tbody = document.getElementById('logBody');
+  if(latestLogs.length === 0){
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Belum ada log</td></tr>';
+    return;
+  }
+  tbody.innerHTML = [...latestLogs].reverse().map(row => {
+    const isAttack = row.status === 'SERANGAN';
+    return `<tr class="${isAttack ? 'attack':''}">
+      <td>${row.esp_time || '-'}</td>
+      <td><span class="badge ${isAttack ? 'attack':'normal'}">${row.status}</span></td>
+      <td>${row.deauth_count}</td>
+      <td>${row.attacker_mac || '-'}</td>
+      <td>${row.channel || '-'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function exportCSV(){
+  if(latestLogs.length === 0) return;
+  const header = "waktu,status,jumlah_frame,mac_attacker,channel\n";
+  const rows = latestLogs.map(r =>
+    [r.esp_time, r.status, r.deauth_count, r.attacker_mac || '', r.channel || ''].join(',')
+  ).join('\n');
+  const blob = new Blob([header + rows], { type:'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `log-deauth-${new Date().toISOString().slice(0,19)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function refreshAll(){
+  await Promise.all([
+    refreshStatus(),
+    refreshStats(),
+    refreshChannelChart(),
+    refreshHistoryAndLog()
+  ]);
+}
+
+document.getElementById('exportBtn').addEventListener('click', exportCSV);
+
+initCharts();
+refreshAll();
+setInterval(refreshAll, 5000);
+</script>
+</body>
+</html>
